@@ -2,6 +2,7 @@
 
 import asyncio
 from html import escape
+from pathlib import Path
 from urllib.parse import urlencode
 
 from nicegui import app, ui
@@ -101,7 +102,8 @@ class Dashboard(
     def build(self, render=True):
         ui.colors(primary="#317868", secondary="#748a85", positive="#317868")
         ui.dark_mode(value=None)
-        ui.add_css((__import__("pathlib").Path(__file__).resolve().parents[1] / "static/style.css").read_text())
+        stylesheet = Path(__file__).resolve().parents[1] / "static/style.css"
+        ui.add_css(stylesheet.read_text(encoding="utf-8"))
         self.client.on_disconnect(self.stop_live)
         self.im_event_account = None
         self.im_event_sequence = 0
