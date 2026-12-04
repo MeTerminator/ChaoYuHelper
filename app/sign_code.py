@@ -1,13 +1,14 @@
 """Bounded date-template rendering; templates never execute code."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .providers.base import ProviderError
 
-DEFAULT_TEMPLATE = "{YY}{MM}{DD}"
+DEFAULT_TEMPLATE = "{YYYY}{MM}{DD}"
 DEFAULT_TIMEZONE = "Asia/Shanghai"
+DATE_SHORTCUTS = {0: "今天", -1: "昨天", 1: "明天", -2: "前天"}
 TOKENS = {"YYYY", "YY", "MM", "DD", "HH", "mm"}
 PARTS = re.compile(r"\{([^{}]*)\}")
 
@@ -17,6 +18,14 @@ def validate_generator(config):
         raise ProviderError("请选择有效的签到码生成方式")
     template = config.get("template", DEFAULT_TEMPLATE)
     timezone = config.get("timezone", DEFAULT_TIMEZONE)
+    shortcut_order = config.get("shortcutOrder", list(DATE_SHORTCUTS))
+    if (
+        not isinstance(shortcut_order, list)
+        or len(shortcut_order) != len(DATE_SHORTCUTS)
+        or any(type(offset) is not int for offset in shortcut_order)
+        or set(shortcut_order) != DATE_SHORTCUTS.keys()
+    ):
+        raise ProviderError("日期快捷选项的顺序必须包含今天、昨天、明天和前天各一次")
     if not isinstance(template, str) or not 1 <= len(template) <= 128:
         raise ProviderError("签到码模板需要 1–128 个字符")
     for token in PARTS.findall(template):
@@ -35,20 +44,21 @@ def validate_generator(config):
     length = len(literal) + sum(len(token) for token in PARTS.findall(template))
     if not 1 <= length <= 32:
         raise ProviderError("生成的签到码需要 1–32 位数字")
-    return {"mode": config["mode"], "template": template, "timezone": timezone}
+    return {"mode": config["mode"], "template": template, "timezone": timezone, "shortcutOrder": shortcut_order.copy()}
 
 
-def generate_sign_code(config, *, now=None):
+def generate_sign_code(config, *, now=None, calendar_date=None, day_offset=0):
     config = validate_generator(config)
     if config["mode"] != "date":
         raise ProviderError("请先在课程设置中启用日期时间模板")
     zone = ZoneInfo(config["timezone"])
     current = datetime.now(zone) if now is None else now.astimezone(zone)
+    selected_date = current.date() + timedelta(days=day_offset) if calendar_date is None else calendar_date
     values = {
-        "YYYY": f"{current.year:04d}",
-        "YY": f"{current.year % 100:02d}",
-        "MM": f"{current.month:02d}",
-        "DD": f"{current.day:02d}",
+        "YYYY": f"{selected_date.year:04d}",
+        "YY": f"{selected_date.year % 100:02d}",
+        "MM": f"{selected_date.month:02d}",
+        "DD": f"{selected_date.day:02d}",
         "HH": f"{current.hour:02d}",
         "mm": f"{current.minute:02d}",
     }

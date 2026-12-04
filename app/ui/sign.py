@@ -1,12 +1,13 @@
 """Manual check-in forms and slide captcha."""
 
+from datetime import date, timedelta
 from urllib.parse import parse_qs, urlparse
 
 from nicegui import ui
 
 from ..providers.base import ProviderError
 from ..service import service
-from ..sign_code import generate_sign_code
+from ..sign_code import DATE_SHORTCUTS, DEFAULT_TEMPLATE, DEFAULT_TIMEZONE, generate_sign_code
 from .components import field, guarded, primary
 from .constants import SIGN_TYPES
 
@@ -32,19 +33,37 @@ class SignView:
             with ui.column().classes("w-full gap-1") as code_generator:
                 generator = settings.get("signCodeGenerator") or {}
 
-                def generate():
+                def generate(day_offset=None):
                     try:
-                        value, current = generate_sign_code(generator)
+                        calendar_date = (
+                            date.fromisoformat(date_input.value) if day_offset is None and date_input.value else None
+                        )
+                    except ValueError:
+                        ui.notify("请选择有效的日期", type="negative")
+                        return
+                    try:
+                        offset = 0 if day_offset is None else day_offset
+                        value, current = generate_sign_code(generator, calendar_date=calendar_date, day_offset=offset)
+                        selected_date = calendar_date or current.date() + timedelta(days=offset)
                         code.value = value
-                        generated_at.set_text(f"生成时间：{current:%Y-%m-%d %H:%M:%S %Z}；可修改，检查后再提交。")
+                        generated_at.set_text(
+                            f"模板日期：{selected_date:%Y-%m-%d} · 生成时间：{current:%H:%M:%S %Z}。可修改后提交。"
+                        )
                     except ProviderError as exc:
                         ui.notify(str(exc), type="negative")
 
                 if generator.get("mode") == "date":
-                    ui.button("生成签到码", icon="event", on_click=generate).props("outline dense")
-                    ui.label(f"日期模板：{generator.get('template', '')} · {generator.get('timezone', '')}").classes(
-                        "muted text-xs"
-                    )
+                    with ui.row().classes("w-full gap-2"):
+                        for offset in generator.get("shortcutOrder", DATE_SHORTCUTS):
+                            ui.button(DATE_SHORTCUTS[offset], on_click=lambda offset=offset: generate(offset)).props(
+                                "outline dense"
+                            )
+                    date_input = field("模板日期（留空使用当天）").props("type=date stack-label")
+                    ui.button("生成签到码", icon="event", on_click=lambda: generate()).props("outline dense")
+                    ui.label(
+                        f"日期模板：{generator.get('template', DEFAULT_TEMPLATE)} · "
+                        f"{generator.get('timezone', DEFAULT_TIMEZONE)}"
+                    ).classes("muted text-xs")
                     ui.label("已启用服务端签到码自动提交；新消息将按课程设置的随机延迟处理，结果见操作记录。").classes(
                         "muted text-xs"
                     )

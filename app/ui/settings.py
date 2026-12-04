@@ -8,7 +8,7 @@ from ..ai_client import get_ai_config, save_ai_config, test_ai_connection
 from ..auth import CSRF_COOKIE
 from ..providers.base import ProviderError
 from ..service import service
-from ..sign_code import DEFAULT_TEMPLATE, DEFAULT_TIMEZONE, generate_sign_code
+from ..sign_code import DATE_SHORTCUTS, DEFAULT_TEMPLATE, DEFAULT_TIMEZONE, generate_sign_code
 from .components import field, guarded, primary
 
 
@@ -266,14 +266,45 @@ class SettingsView:
             template = field("格式模板", generator.get("template", DEFAULT_TEMPLATE))
             timezone = field("时区（IANA 名称）", generator.get("timezone", DEFAULT_TIMEZONE))
             preview = ui.label().classes("text-sm break-all")
+            shortcut_order = list(generator.get("shortcutOrder", DATE_SHORTCUTS))
+
+            def move_shortcut(index, step):
+                destination = index + step
+                shortcut_order[index], shortcut_order[destination] = shortcut_order[destination], shortcut_order[index]
+                shortcut_rows.refresh()
+
+            @ui.refreshable
+            def shortcut_rows():
+                for index, offset in enumerate(shortcut_order):
+                    label = DATE_SHORTCUTS[offset]
+                    with ui.row().classes("w-full items-center gap-2"):
+                        ui.label(label).classes("w-12")
+                        up = ui.button("上移", on_click=lambda index=index: move_shortcut(index, -1)).props(
+                            f'flat dense aria-label="上移{label}"'
+                        )
+                        down = ui.button("下移", on_click=lambda index=index: move_shortcut(index, 1)).props(
+                            f'flat dense aria-label="下移{label}"'
+                        )
+                        up.set_enabled(index > 0)
+                        down.set_enabled(index < len(shortcut_order) - 1)
+
+            with ui.column().classes("w-full gap-1") as shortcut_editor:
+                ui.label("手动签到日期快捷选项顺序").classes("text-sm")
+                shortcut_rows()
 
             def generator_config():
-                return {"mode": mode.value, "template": template.value, "timezone": timezone.value}
+                return {
+                    "mode": mode.value,
+                    "template": template.value,
+                    "timezone": timezone.value,
+                    "shortcutOrder": shortcut_order,
+                }
 
             def update_preview():
                 enabled = mode.value == "date"
                 template.set_enabled(enabled)
                 timezone.set_enabled(enabled)
+                shortcut_editor.set_visibility(enabled)
                 if not enabled:
                     preview.set_text("未启用：签到时手动填写签到码。")
                     return
@@ -293,20 +324,22 @@ class SettingsView:
                 ui.label(
                     "2. 后端运行且学习通消息连接正常时，新收到的课程签到码消息会按随机延迟自动提交，关闭网页仍有效。"
                 ).classes("text-sm")
-                ui.label("3. 也可打开“签到码签到”窗口，点击“生成签到码”，检查或修改后手动提交。").classes("text-sm")
+                ui.label("3. 在“签到码签到”窗口点击日期快捷选项，或指定日期后生成。核对签到码后手动提交。").classes(
+                    "text-sm"
+                )
                 ui.label("支持占位符（区分大小写，均补零）：").classes("text-sm")
                 ui.label(
                     "{YYYY} 四位年份；{YY} 两位年份；{MM} 月份；{DD} 日期；{HH} 小时（24 小时制）；{mm} 分钟。"
                 ).classes("text-sm")
                 ui.label(
-                    "示例：2026 年 11 月 5 日，{YY}{MM}{DD} → 261105，{MM}{DD} → 1105，88{MM}{DD} → 881105。"
+                    "示例：2026 年 11 月 5 日，{YYYY}{MM}{DD} → 20261105，{MM}{DD} → 1105，88{MM}{DD} → 881105。"
                 ).classes("text-sm")
                 ui.label(
                     "模板仅支持数字和上述占位符，最多 128 个字符，结果为 1–32 位数字并保留前导零。"
                     "时区默认 Asia/Shanghai（北京时间），也可填 UTC 等 IANA 时区。"
                 ).classes("muted text-xs")
                 ui.label(
-                    "手动生成以点击时的时间为准，自动生成以延迟结束后的时间为准；预览不会触发提交。生成结果仍需通过平台校验。"
+                    "手动生成可指定模板日期，时分取点击时的当前时间；自动生成以延迟结束后的时间为准。预览只显示生成结果。"
                     "同一平台、服务器、课程及班级下的账号共用此设置。"
                 ).classes("muted text-xs")
                 ui.label(
