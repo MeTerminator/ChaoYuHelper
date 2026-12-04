@@ -26,6 +26,13 @@ def validate_generator(config):
         or set(shortcut_order) != DATE_SHORTCUTS.keys()
     ):
         raise ProviderError("日期快捷选项的顺序必须包含今天、昨天、明天和前天各一次")
+    disabled_shortcuts = config.get("disabledShortcuts", [])
+    if (
+        not isinstance(disabled_shortcuts, list)
+        or any(type(offset) is not int or offset not in DATE_SHORTCUTS for offset in disabled_shortcuts)
+        or len(disabled_shortcuts) != len(set(disabled_shortcuts))
+    ):
+        raise ProviderError("禁用项必须是有效且不重复的日期快捷选项")
     if not isinstance(template, str) or not 1 <= len(template) <= 128:
         raise ProviderError("签到码模板需要 1–128 个字符")
     for token in PARTS.findall(template):
@@ -44,7 +51,13 @@ def validate_generator(config):
     length = len(literal) + sum(len(token) for token in PARTS.findall(template))
     if not 1 <= length <= 32:
         raise ProviderError("生成的签到码需要 1–32 位数字")
-    return {"mode": config["mode"], "template": template, "timezone": timezone, "shortcutOrder": shortcut_order.copy()}
+    return {
+        "mode": config["mode"],
+        "template": template,
+        "timezone": timezone,
+        "shortcutOrder": shortcut_order.copy(),
+        "disabledShortcuts": disabled_shortcuts.copy(),
+    }
 
 
 def generate_sign_code(config, *, now=None, calendar_date=None, day_offset=0):
@@ -63,3 +76,21 @@ def generate_sign_code(config, *, now=None, calendar_date=None, day_offset=0):
         "mm": f"{current.minute:02d}",
     }
     return PARTS.sub(lambda match: values[match[1]], config["template"]), current
+
+
+def generate_sign_code_sequence(config, *, now=None):
+    validated = validate_generator(config)
+    if validated["mode"] != "date":
+        raise ProviderError("请先在课程设置中启用日期时间模板")
+    disabled = set(validated["disabledShortcuts"])
+    offsets = [offset for offset in validated["shortcutOrder"] if offset not in disabled]
+    if not offsets:
+        raise ProviderError("没有可用的日期快捷选项，请在课程设置中至少启用一项")
+    zone = ZoneInfo(validated["timezone"])
+    current = datetime.now(zone) if now is None else now.astimezone(zone)
+    codes = []
+    for offset in offsets:
+        code, _ = generate_sign_code(validated, now=current, day_offset=offset)
+        if code not in codes:
+            codes.append(code)
+    return codes, current

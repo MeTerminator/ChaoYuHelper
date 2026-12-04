@@ -17,6 +17,10 @@ class ProviderError(Exception):
     pass
 
 
+class SignCodeRejectedError(ProviderError):
+    """The platform rejected the submitted sign-in code."""
+
+
 class PlatformVerificationRequired(ProviderError):
     """The platform requires an interactive verification; do not retry in a loop."""
 

@@ -8,8 +8,8 @@ import random
 import time
 
 from .im import attachment_info, message_time
-from .providers.base import ProviderError
-from .sign_code import generate_sign_code
+from .providers.base import ProviderError, SignCodeRejectedError
+from .sign_code import generate_sign_code_sequence
 
 
 def validate_delay(value):
@@ -157,6 +157,7 @@ class AutoSign:
         # Fetches may take time: honor settings disabled while they were in flight.
         settings = self.service.settings(entry["account_id"], course)
         params = {}
+        codes = None
         if kind == "4":
             if settings.get("autoLocationSign") is not True:
                 raise ProviderError("位置签到自动提交未启用，未自动提交")
@@ -165,7 +166,7 @@ class AutoSign:
                 raise ProviderError("缺少完整的课程位置，请手动处理")
             params.update(address=loc["address"], latitude=loc["latitude"], longitude=loc["longitude"])
         else:
-            params["code"], _ = generate_sign_code(settings.get("signCodeGenerator") or {})
+            codes, _ = generate_sign_code_sequence(settings.get("signCodeGenerator") or {})
         if info.get("showVCode") in (1, "1", True) or info.get("openCheckFaceFlag") in (1, "1", True):
             raise ProviderError("本次签到需要验证码或人脸校验，请手动处理")
         if info.get("ifPhoto", info.get("ifphoto")) in (1, "1", True):
@@ -182,7 +183,15 @@ class AutoSign:
                 "time": time.time(),
             },
         )
-        return await provider.sign(course, active_id, kind, **params)
+        if codes is None:
+            return await provider.sign(course, active_id, kind, **params)
+        last_error = None
+        for code in codes:
+            try:
+                return await provider.sign(course, active_id, kind, **{**params, "code": code})
+            except SignCodeRejectedError as exc:
+                last_error = exc
+        raise last_error
 
     def manual_success(self, account_id, course, active_id):
         key = self.key(account_id, course, active_id)

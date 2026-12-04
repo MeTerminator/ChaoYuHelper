@@ -12,7 +12,7 @@ from ...crypto import (
     ms,
     signed,
 )
-from ..base import ProviderError, checked
+from ..base import ProviderError, SignCodeRejectedError, checked
 from .common import MOBILE
 
 
@@ -85,12 +85,17 @@ class ChaoxingSign:
             "deviceCode": device_code(),
         }
         if kind in ("3", "5") and not group:
-            checked(
-                await self.request(
-                    MOBILE + "/widget/sign/pcStuSignController/checkSignCode",
-                    params={"activeId": active_id, "signCode": code},
-                )
+            data = await self.request(
+                MOBILE + "/widget/sign/pcStuSignController/checkSignCode",
+                params={"activeId": active_id, "signCode": code},
             )
+            try:
+                checked(data)
+            except ProviderError as exc:
+                message = str(exc)
+                if any(token in message for token in ("已签到", "已结束", "未开始")):
+                    raise
+                raise SignCodeRejectedError(message) from exc
             base["signCode"] = code
         if kind == "2":
             if not enc:
@@ -123,6 +128,8 @@ class ChaoxingSign:
         )
         value = r.text.strip()
         if value != "success":
+            if "签到码" in value and not any(token in value for token in ("已签到", "已结束", "未开始")):
+                raise SignCodeRejectedError(value)
             raise ProviderError(value or "平台未返回签到结果")
         return {"success": True, "message": "签到成功"}
 

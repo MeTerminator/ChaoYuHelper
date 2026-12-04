@@ -267,29 +267,76 @@ class SettingsView:
             timezone = field("时区（IANA 名称）", generator.get("timezone", DEFAULT_TIMEZONE))
             preview = ui.label().classes("text-sm break-all")
             shortcut_order = list(generator.get("shortcutOrder", DATE_SHORTCUTS))
+            disabled_shortcuts = set(generator.get("disabledShortcuts", []))
 
-            def move_shortcut(index, step):
-                destination = index + step
-                shortcut_order[index], shortcut_order[destination] = shortcut_order[destination], shortcut_order[index]
+            def move_shortcut(index, destination):
+                shortcut_order.insert(destination, shortcut_order.pop(index))
                 shortcut_rows.refresh()
+
+            def drop_shortcut(source_offset, target_offset):
+                if type(source_offset) is int and source_offset in shortcut_order and source_offset != target_offset:
+                    move_shortcut(shortcut_order.index(source_offset), shortcut_order.index(target_offset))
+
+            def set_shortcut_enabled(offset, enabled):
+                if enabled:
+                    disabled_shortcuts.discard(offset)
+                else:
+                    disabled_shortcuts.add(offset)
 
             @ui.refreshable
             def shortcut_rows():
                 for index, offset in enumerate(shortcut_order):
                     label = DATE_SHORTCUTS[offset]
-                    with ui.row().classes("w-full items-center gap-2"):
+                    with ui.row().classes("w-full items-center gap-2") as row:
+                        handle = ui.icon("drag_indicator").classes("cursor-grab").props('draggable="true"')
+                        handle.on(
+                            "dragstart",
+                            js_handler=f"""event => {{
+                                event.dataTransfer.effectAllowed = 'move';
+                                event.dataTransfer.setData('application/x-chaoyu-shortcut', '{offset}');
+                            }}""",
+                        )
+                        row.on(
+                            "dragover",
+                            js_handler="""event => {
+                                if (event.dataTransfer.types.includes('application/x-chaoyu-shortcut')) {
+                                    event.preventDefault();
+                                    event.dataTransfer.dropEffect = 'move';
+                                }
+                            }""",
+                        )
+                        row.on(
+                            "drop",
+                            lambda event, offset=offset: drop_shortcut(event.args, offset),
+                            js_handler="""event => {
+                                const offset = event.dataTransfer.getData('application/x-chaoyu-shortcut');
+                                if (offset !== '') {
+                                    event.preventDefault();
+                                    emit(Number(offset));
+                                }
+                            }""",
+                        )
                         ui.label(label).classes("w-12")
-                        up = ui.button("上移", on_click=lambda index=index: move_shortcut(index, -1)).props(
+                        up = ui.button("上移", on_click=lambda index=index: move_shortcut(index, index - 1)).props(
                             f'flat dense aria-label="上移{label}"'
                         )
-                        down = ui.button("下移", on_click=lambda index=index: move_shortcut(index, 1)).props(
+                        down = ui.button("下移", on_click=lambda index=index: move_shortcut(index, index + 1)).props(
                             f'flat dense aria-label="下移{label}"'
                         )
                         up.set_enabled(index > 0)
                         down.set_enabled(index < len(shortcut_order) - 1)
+                        ui.switch(
+                            "启用",
+                            value=offset not in disabled_shortcuts,
+                            on_change=lambda event, offset=offset: set_shortcut_enabled(offset, event.value),
+                        ).props(f'aria-label="启用{label}"')
 
             with ui.column().classes("w-full gap-1") as shortcut_editor:
-                ui.label("手动签到日期快捷选项顺序").classes("text-sm")
+                ui.label("日期码顺序与快捷选项").classes("text-sm")
+                ui.label(
+                    "拖动左侧手柄排序。自动提交被学习通拒绝签到码时，将按此顺序依次尝试已启用的日期码；"
+                    "手动签到窗口也会按此顺序显示或隐藏按钮。"
+                ).classes("muted text-xs")
                 shortcut_rows()
 
             def generator_config():
@@ -298,6 +345,7 @@ class SettingsView:
                     "template": template.value,
                     "timezone": timezone.value,
                     "shortcutOrder": shortcut_order,
+                    "disabledShortcuts": [offset for offset in shortcut_order if offset in disabled_shortcuts],
                 }
 
             def update_preview():
@@ -344,7 +392,7 @@ class SettingsView:
                 ).classes("muted text-xs")
                 ui.label(
                     "自动提交仅处理 5 分钟内的学习通课程新消息；群聊签到、雨课堂和历史消息不自动提交。"
-                    "每个账号、课程及活动只自动尝试一次，失败不自动重试，结果请查看“操作记录”。"
+                    "若学习通拒绝当前签到码，将按设置的日期顺序自动提交下一个已启用的日期码；其他失败不自动重试，结果请查看“操作记录”。"
                     "需要验证码或人脸校验、缺少必需信息时请手动处理；需要照片时使用课程中第一张照片。"
                     "关闭对应开关或生成方式可停止尚未发出的提交，已发出的请求请在平台核对结果。"
                 ).classes("muted text-xs")

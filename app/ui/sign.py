@@ -53,11 +53,18 @@ class SignView:
                         ui.notify(str(exc), type="negative")
 
                 if generator.get("mode") == "date":
-                    with ui.row().classes("w-full gap-2"):
-                        for offset in generator.get("shortcutOrder", DATE_SHORTCUTS):
-                            ui.button(DATE_SHORTCUTS[offset], on_click=lambda offset=offset: generate(offset)).props(
-                                "outline dense"
-                            )
+                    disabled_shortcuts = set(generator.get("disabledShortcuts", []))
+                    shortcut_offsets = [
+                        offset
+                        for offset in generator.get("shortcutOrder", DATE_SHORTCUTS)
+                        if offset not in disabled_shortcuts
+                    ]
+                    if shortcut_offsets:
+                        with ui.row().classes("w-full gap-2"):
+                            for offset in shortcut_offsets:
+                                ui.button(
+                                    DATE_SHORTCUTS[offset], on_click=lambda offset=offset: generate(offset)
+                                ).props("outline dense")
                     date_input = field("模板日期（留空使用当天）").props("type=date stack-label")
                     ui.button("生成签到码", icon="event", on_click=lambda: generate()).props("outline dense")
                     ui.label(
